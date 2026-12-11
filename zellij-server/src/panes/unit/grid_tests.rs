@@ -8370,13 +8370,19 @@ fn kitty_reply_icat_detection_sequence() {
         )
         .as_bytes(),
     );
+    // A real shared memory object on Linux, where the medium is supported.
+    let shm_name = format!("zellij-icat-detect-{}", std::process::id());
+    let shm_path = std::path::Path::new("/dev/shm").join(&shm_name);
+    if cfg!(target_os = "linux") {
+        std::fs::write(&shm_path, [1u8, 2, 3]).unwrap();
+    }
     feed_kitty_bytes(
         &mut grid,
         &mut vte_parser,
         &mut interceptor,
         format!(
             "\x1b_Gt=s,a=q,i=3,s=1,v=1,f=24,S=3;{}\x1b\\",
-            BASE64_ENCODER.encode(b"/some-shm")
+            BASE64_ENCODER.encode(format!("/{}", shm_name))
         )
         .as_bytes(),
     );
@@ -8389,9 +8395,17 @@ fn kitty_reply_icat_detection_sequence() {
         grid.pending_messages_to_pty[1],
         b"\x1b_Gi=2;OK\x1b\\".to_vec()
     );
-    let third = String::from_utf8(grid.pending_messages_to_pty[2].clone()).unwrap();
-    assert!(third.starts_with("\x1b_Gi=3;ENOTSUPPORTED"));
-    assert!(third.ends_with("\x1b\\"));
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            grid.pending_messages_to_pty[2],
+            b"\x1b_Gi=3;OK\x1b\\".to_vec()
+        );
+        assert!(!shm_path.exists());
+    } else {
+        let third = String::from_utf8(grid.pending_messages_to_pty[2].clone()).unwrap();
+        assert!(third.starts_with("\x1b_Gi=3;ENOTSUPPORTED"));
+        assert!(third.ends_with("\x1b\\"));
+    }
     assert!(path.starts_with(std::env::temp_dir()));
     assert!(!path.exists());
 }

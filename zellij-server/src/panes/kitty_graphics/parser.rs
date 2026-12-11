@@ -35,6 +35,7 @@ pub enum KittyMedium {
     Direct,
     File,
     TempFile,
+    SharedMemory,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -366,6 +367,7 @@ pub fn parse_control_data(control: &[u8]) -> Result<KittyCommand, KittyError> {
                     b'd' => KittyMedium::Direct,
                     b'f' => KittyMedium::File,
                     b't' => KittyMedium::TempFile,
+                    b's' if cfg!(target_os = "linux") => KittyMedium::SharedMemory,
                     b's' => {
                         return Err(echo.error(
                             KittyErrorCode::Enotsupported,
@@ -531,6 +533,20 @@ fn resolve_parent(path: &Path) -> Option<std::path::PathBuf> {
     Some(canonical_parent.join(file_name))
 }
 
+/// POSIX shared memory objects (`shm_open`) are files under `/dev/shm` on Linux.
+/// The name may carry the leading `/` of `shm_open`, but nothing else that would
+/// leave that directory.
+fn shared_memory_path(name: &[u8]) -> Option<std::path::PathBuf> {
+    let name = std::str::from_utf8(name).ok()?;
+    let name = name.strip_prefix('/').unwrap_or(name);
+    if name.is_empty() || name == "." || name == ".." || name.contains('/') || name.contains('\0') {
+        return None;
+    }
+    Some(Path::new(SHARED_MEMORY_DIR).join(name))
+}
+
+const SHARED_MEMORY_DIR: &str = "/dev/shm";
+
 fn is_deletable_temp_file(resolved: &Path) -> bool {
     let roots = [
         std::env::temp_dir(),
@@ -593,6 +609,19 @@ fn run_payload_pipeline(
         .map_err(|_| echo.error(KittyErrorCode::Einval, "invalid base64 payload"))?;
     let data = match command.medium {
         KittyMedium::Direct => decoded,
+        KittyMedium::SharedMemory => {
+            let path = shared_memory_path(&decoded)
+                .ok_or_else(|| echo.error(KittyErrorCode::Ebadf, "invalid shared memory name"))?;
+            let metadata = std::fs::metadata(&path)
+                .map_err(|_| echo.error(KittyErrorCode::Ebadf, "could not read shared memory"))?;
+            if !metadata.is_file() {
+                return Err(echo.error(KittyErrorCode::Ebadf, "could not read shared memory"));
+            }
+            let read_result = read_file_range(&path, metadata.len(), &command, &echo);
+            // The protocol hands the object over: the terminal unlinks it once read.
+            let _ = std::fs::remove_file(&path);
+            read_result?
+        },
         KittyMedium::File | KittyMedium::TempFile => {
             let path_string = String::from_utf8(decoded)
                 .map_err(|_| echo.error(KittyErrorCode::Ebadf, "invalid file path"))?;
