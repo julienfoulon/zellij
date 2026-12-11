@@ -1,3 +1,11 @@
+> [!NOTE]
+> **Personal fork — not affiliated with zellij-org.**
+> Branches `jfo/<version>` are upstream releases plus:
+> - kitty graphics Unicode placeholders — [zellij-org/zellij#5878](https://github.com/zellij-org/zellij/pull/5878) by [berney](https://github.com/berney), with an edge-crop fix by [lvim-tech](https://github.com/lvim-tech)
+> - kitty graphics shared-memory transfer (`t=s`, Linux)
+>
+> Tags `v<version>-jfo.<n>` mark the builds. For official releases, see [zellij-org/zellij](https://github.com/zellij-org/zellij).
+
 <h1 align="center">
   <br>
   <img src="https://raw.githubusercontent.com/zellij-org/zellij/main/assets/logo.png" alt="logo" width="200">
