@@ -236,11 +236,82 @@ fn unicode_placeholder_key_absent_or_zero_is_not_flagged() {
     assert!(!command.unicode_placeholder);
 }
 
+#[cfg(not(target_os = "linux"))]
 #[test]
 fn shared_memory_medium_is_enotsupported() {
     let mut parser = KittyCommandParser::new();
     let err = parse_one(&mut parser, &raw_cmd("a=T,t=s,s=1,v=1", b"/x")).unwrap_err();
     assert_eq!(err.code, KittyErrorCode::Enotsupported);
+}
+
+#[cfg(target_os = "linux")]
+fn unique_shm_name(tag: &str) -> String {
+    format!("zellij-kitty-test-{}-{}", tag, std::process::id())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_memory_medium_reads_and_unlinks_the_object() {
+    let raster = raster_12_bytes();
+    let name = unique_shm_name("read");
+    let path = Path::new("/dev/shm").join(&name);
+    std::fs::write(&path, &raster).unwrap();
+    let mut parser = KittyCommandParser::new();
+    let command = parse_one(
+        &mut parser,
+        &raw_cmd("a=T,f=24,s=2,v=2,t=s", format!("/{}", name).as_bytes()),
+    )
+    .unwrap();
+    assert_eq!(command.image.unwrap().bytes, raster);
+    assert!(!path.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_memory_medium_honours_offset_and_size() {
+    let mut object = vec![0u8; 4];
+    object.extend(raster_12_bytes());
+    let name = unique_shm_name("range");
+    let path = Path::new("/dev/shm").join(&name);
+    std::fs::write(&path, &object).unwrap();
+    let mut parser = KittyCommandParser::new();
+    let command = parse_one(
+        &mut parser,
+        &raw_cmd("a=T,f=24,s=2,v=2,t=s,O=4,S=12", name.as_bytes()),
+    )
+    .unwrap();
+    assert_eq!(command.image.unwrap().bytes, raster_12_bytes());
+    assert!(!path.exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_memory_medium_missing_object_is_ebadf() {
+    let mut parser = KittyCommandParser::new();
+    let name = unique_shm_name("missing");
+    let err = parse_one(
+        &mut parser,
+        &raw_cmd("a=T,f=24,s=2,v=2,t=s", name.as_bytes()),
+    )
+    .unwrap_err();
+    assert_eq!(err.code, KittyErrorCode::Ebadf);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn shared_memory_medium_rejects_names_leaving_dev_shm() {
+    let mut parser = KittyCommandParser::new();
+    for name in [
+        b"../etc/passwd".as_slice(),
+        b"/a/b",
+        b"/",
+        b"",
+        b"..",
+        b"/..",
+    ] {
+        let err = parse_one(&mut parser, &raw_cmd("a=T,f=24,s=2,v=2,t=s", name)).unwrap_err();
+        assert_eq!(err.code, KittyErrorCode::Ebadf, "name {:?}", name);
+    }
 }
 
 #[test]
