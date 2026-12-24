@@ -2000,6 +2000,42 @@ fn kitty_replaced_image_is_deleted_only_after_the_new_one_is_placed() {
 }
 
 #[test]
+fn kitty_freed_image_stays_until_the_pane_showing_it_is_rendered() {
+    let parts = create_test_kitty_parts();
+    let (shows_image, other) = (PaneId::Terminal(1), PaneId::Terminal(2));
+    let visible: HashSet<PaneId> = [shows_image, other].into_iter().collect();
+    let old = store_test_kitty_image(&parts.0, 30, 40);
+    run_kitty_frame_for_panes(
+        &parts,
+        vec![(shows_image, vec![kitty_chunk(old, 1, 0, 0)])],
+        visible.clone(),
+    );
+
+    // the program replaced its image, but only the other pane is rendered
+    let new = store_test_kitty_image(&parts.0, 30, 40);
+    parts.0.borrow_mut().free(old);
+    let frame = run_kitty_frame_for_panes(&parts, vec![(other, vec![])], visible.clone());
+    assert!(!frame.contains("\u{1b}_Ga=d"));
+
+    let frame = run_kitty_frame_for_panes(
+        &parts,
+        vec![(shows_image, vec![kitty_chunk(new, 2, 0, 0)])],
+        visible,
+    );
+    let place = frame.find("\u{1b}_Ga=p,q=2,i=2000000001,").unwrap();
+    let delete = frame
+        .find("\u{1b}_Ga=d,q=2,d=I,i=2000000000\u{1b}\\")
+        .unwrap();
+    assert!(place < delete);
+
+    // nothing is left to wait for once the pane is no longer visible
+    parts.0.borrow_mut().free(new);
+    let only_other = [other].into_iter().collect();
+    let frame = run_kitty_frame_for_panes(&parts, vec![(other, vec![])], only_other);
+    assert!(frame.contains("\u{1b}_Ga=d,q=2,d=I,i=2000000001\u{1b}\\"));
+}
+
+#[test]
 fn kitty_placements_of_pane_dropped_from_visible_set_are_deleted() {
     let parts = create_test_kitty_parts();
     let internal = store_test_kitty_image(&parts.0, 30, 40);

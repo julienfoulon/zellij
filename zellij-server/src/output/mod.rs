@@ -295,6 +295,39 @@ fn residency_record(
     }
 }
 
+/// The images the host can drop because their program did. An image still shown by a visible pane
+/// that is not part of this frame (eg. it is in the middle of a synchronized update) has to wait
+/// for that pane to be rendered, or it would leave a hole on screen until then.
+fn freed_host_images(
+    host_state: &HostKittyState,
+    kitty_image_store: &KittyImageStore,
+    rendered_panes: &HashSet<PaneId>,
+    visible_panes: Option<&HashSet<PaneId>>,
+) -> Vec<((InternalImageId, Option<ScaledImageKey>), u32)> {
+    let awaits_render = |pane_id: &PaneId| {
+        !rendered_panes.contains(pane_id)
+            && visible_panes.is_some_and(|visible_panes| visible_panes.contains(pane_id))
+    };
+    let still_shown: HashSet<_> = host_state
+        .live_placements
+        .iter()
+        .filter(|(key, _)| awaits_render(&key.pane_id))
+        .map(|(_, record)| record.image_key)
+        .collect();
+    let mut freed: Vec<((InternalImageId, Option<ScaledImageKey>), u32)> = host_state
+        .transmitted
+        .iter()
+        .filter(|(image_key, _)| match image_key.1 {
+            Some(key) => kitty_image_store.scaled_variant(image_key.0, key).is_none(),
+            None => kitty_image_store.get(image_key.0).is_none(),
+        })
+        .filter(|(image_key, _)| !still_shown.contains(*image_key))
+        .map(|(image_key, host_id)| (*image_key, *host_id))
+        .collect();
+    freed.sort_by_key(|(_, host_id)| *host_id);
+    freed
+}
+
 fn flatten_kitty_frame(kitty_input: KittyFrameInput, out: &mut Vec<GraphicsRecord>) {
     let KittyFrameInput {
         mut chunks_by_pane,
@@ -316,16 +349,12 @@ fn flatten_kitty_frame(kitty_input: KittyFrameInput, out: &mut Vec<GraphicsRecor
         out.push(GraphicsRecord::Clear);
     }
 
-    let mut freed: Vec<((InternalImageId, Option<ScaledImageKey>), u32)> = host_state
-        .transmitted
-        .iter()
-        .filter(|(image_key, _)| match image_key.1 {
-            Some(key) => kitty_image_store.scaled_variant(image_key.0, key).is_none(),
-            None => kitty_image_store.get(image_key.0).is_none(),
-        })
-        .map(|(image_key, host_id)| (*image_key, *host_id))
-        .collect();
-    freed.sort_by_key(|(_, host_id)| *host_id);
+    let freed = freed_host_images(
+        host_state,
+        kitty_image_store,
+        &rendered_panes,
+        visible_panes,
+    );
     for (image_key, host_id) in freed {
         out.push(GraphicsRecord::DeleteImage { id: host_id as u64 });
         host_state.transmitted.remove(&image_key);
@@ -1219,16 +1248,12 @@ fn serialize_kitty_frame(kitty_input: KittyFrameInput) -> Result<String> {
         }
         host_state.transmitted.clear();
     }
-    let mut freed: Vec<((InternalImageId, Option<ScaledImageKey>), u32)> = host_state
-        .transmitted
-        .iter()
-        .filter(|(image_key, _)| match image_key.1 {
-            Some(key) => kitty_image_store.scaled_variant(image_key.0, key).is_none(),
-            None => kitty_image_store.get(image_key.0).is_none(),
-        })
-        .map(|(image_key, host_id)| (*image_key, *host_id))
-        .collect();
-    freed.sort_by_key(|(_, host_id)| *host_id);
+    let freed = freed_host_images(
+        host_state,
+        kitty_image_store,
+        &rendered_panes,
+        visible_panes,
+    );
     for (image_key, host_id) in freed {
         write!(deletions, "\u{1b}_Ga=d,q=2,d=I,i={}\u{1b}\\", host_id).context(err_context)?;
         host_state.transmitted.remove(&image_key);
