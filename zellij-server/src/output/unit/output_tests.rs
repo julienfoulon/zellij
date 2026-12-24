@@ -1975,6 +1975,31 @@ fn kitty_diff_move_remove_free_retransmit() {
 }
 
 #[test]
+fn kitty_replaced_image_is_deleted_only_after_the_new_one_is_placed() {
+    // `free_old`: the program reuses the image id, or keeps the old image and only moves on to
+    // another placement
+    for free_old in [true, false] {
+        let parts = create_test_kitty_parts();
+        let old = store_test_kitty_image(&parts.0, 30, 40);
+        run_kitty_frame(&parts, vec![kitty_chunk(old, 1, 0, 0)], None);
+
+        let new = store_test_kitty_image(&parts.0, 30, 40);
+        if free_old {
+            parts.0.borrow_mut().free(old);
+        }
+        let frame = run_kitty_frame(&parts, vec![kitty_chunk(new, 2, 0, 0)], None);
+        let transmit = frame.find("\u{1b}_Ga=t").unwrap();
+        let place = frame.find("\u{1b}_Ga=p,q=2,i=2000000001,").unwrap();
+        let delete = frame.find("\u{1b}_Ga=d,q=2,").unwrap();
+        assert!(
+            transmit < place && place < delete,
+            "the old image must stay on screen until the new one is placed"
+        );
+        assert_eq!(frame.matches("\u{1b}_Ga=d").count(), 1);
+    }
+}
+
+#[test]
 fn kitty_placements_of_pane_dropped_from_visible_set_are_deleted() {
     let parts = create_test_kitty_parts();
     let internal = store_test_kitty_image(&parts.0, 30, 40);

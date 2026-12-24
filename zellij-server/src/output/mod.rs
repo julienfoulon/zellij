@@ -1209,6 +1209,9 @@ fn serialize_kitty_frame(kitty_input: KittyFrameInput) -> Result<String> {
         local_media,
     } = kitty_input;
     let mut out = String::new();
+    // Written after the new images are in place: transmitting a large image takes long enough for
+    // the host to draw in between, and an image deleted first would leave a hole on screen.
+    let mut deletions = String::new();
     if host_display_cleared {
         host_state.live_placements.clear();
         for image_key in host_state.transmitted.keys().copied().collect::<Vec<_>>() {
@@ -1227,7 +1230,7 @@ fn serialize_kitty_frame(kitty_input: KittyFrameInput) -> Result<String> {
         .collect();
     freed.sort_by_key(|(_, host_id)| *host_id);
     for (image_key, host_id) in freed {
-        write!(out, "\u{1b}_Ga=d,q=2,d=I,i={}\u{1b}\\", host_id).context(err_context)?;
+        write!(deletions, "\u{1b}_Ga=d,q=2,d=I,i={}\u{1b}\\", host_id).context(err_context)?;
         host_state.transmitted.remove(&image_key);
         host_state.release_media_for_image(&image_key);
         host_state
@@ -1246,7 +1249,7 @@ fn serialize_kitty_frame(kitty_input: KittyFrameInput) -> Result<String> {
         });
         for (key, host_image_id, host_placement_id) in to_delete {
             write!(
-                out,
+                deletions,
                 "\u{1b}_Ga=d,q=2,d=i,i={},p={}\u{1b}\\",
                 host_image_id, host_placement_id
             )
@@ -1285,7 +1288,7 @@ fn serialize_kitty_frame(kitty_input: KittyFrameInput) -> Result<String> {
         stale.sort_by_key(|(key, _, _)| (key.placement_uid, key.sub_index));
         for (key, host_image_id, host_placement_id) in stale {
             write!(
-                out,
+                deletions,
                 "\u{1b}_Ga=d,q=2,d=i,i={},p={}\u{1b}\\",
                 host_image_id, host_placement_id
             )
@@ -1405,6 +1408,7 @@ fn serialize_kitty_frame(kitty_input: KittyFrameInput) -> Result<String> {
             );
         }
     }
+    out.push_str(&deletions);
     Ok(out)
 }
 
